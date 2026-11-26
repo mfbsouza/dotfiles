@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+import json
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
+BACKUP_FILE = Path.home() / ".config" / "herdr" / "claude-sessions.txt"
+PID_KEYS = {"pid", "shell_pid", "foreground_process_group_id"}
+
+
+def herdr_json(*args):
+    output = subprocess.run(["herdr", *args], capture_output=True, text=True, check=True).stdout
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError:
+        sys.exit(f"herdr {' '.join(args)} did not return JSON:\n{output[:2000]}")
+
+
+def walk(node):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from walk(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from walk(item)
+
+
+def pane_ids(pane_list):
+    found = []
+    for node in walk(pane_list):
+        pane_id = node.get("pane_id")
+        if isinstance(pane_id, str) and pane_id not in found:
+            found.append(pane_id)
+    return found
+
+
+def pids_in(process_info):
+    pids = set()
+    for node in walk(process_info):
+        for key in PID_KEYS:
+            if isinstance(node.get(key), int):
+                pids.add(node[key])
+    return pids
+
+
+def claude_session_for(pids, sessions_dir=CLAUDE_SESSIONS):
+    for pid in sorted(pids):
+        session_file = sessions_dir / f"{pid}.json"
+        if session_file.exists():
+            session = json.loads(session_file.read_text())
+            if session.get("sessionId"):
+                return session
+    return None
+
+
+def venv_for(cwd):
+    if not cwd:
+        return None
+    for directory in [Path(cwd), *Path(cwd).parents]:
+        if (directory / ".venv" / "bin" / "activate").exists():
+            return str(directory / ".venv")
+    return None
+
+
+def resume_argv(session_id, venv):
+    if not venv:
+        return ["claude", "--resume", session_id]
+    activate = shlex.quote(f"{venv}/bin/activate")
+    return ["zsh", "-c", f"source {activate} && exec claude --resume {shlex.quote(session_id)}"]
+
+
+def self_test():
+    import tempfile
+
+    sample_list = {"result": {"panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p2"}]}}
+    assert pane_ids(sample_list) == ["w1:p1", "w1:p2"]
+    sample_info = {"shell_pid": 10, "foreground_processes": [{"pid": 11}, {"pid": 12}]}
+    assert pids_in(sample_info) == {10, 11, 12}
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "12.json").write_text(json.dumps({"sessionId": "abc", "cwd": "/x"}))
+        assert claude_session_for({10, 11, 12}, Path(tmp))["sessionId"] == "abc"
+        assert claude_session_for({10}, Path(tmp)) is None
+
+        project = Path(tmp, "my repo")
+        nested = project / "docs" / "sketch"
+        nested.mkdir(parents=True)
+        assert venv_for(str(nested)) is None
+        (project / ".venv" / "bin").mkdir(parents=True)
+        (project / ".venv" / "bin" / "activate").write_text("")
+        assert venv_for(str(nested)) == str(project / ".venv")
+
+    assert resume_argv("abc", None) == ["claude", "--resume", "abc"]
+    assert resume_argv("abc", "/a b/.venv") == [
+        "zsh", "-c", "source '/a b/.venv/bin/activate' && exec claude --resume abc",
+    ]
+    print("self-test ok")
+
+
+def main():
+    if "--self-test" in sys.argv:
+        return self_test()
+    dry_run = "--dry-run" in sys.argv
+
+    lines = []
+    for pane_id in pane_ids(herdr_json("pane", "list")):
+        try:
+            session = claude_session_for(pids_in(herdr_json("pane", "process-info", "--pane", pane_id)))
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+            print(f"warning: {pane_id}: {error}", file=sys.stderr)
+            continue
+        if not session:
+            continue
+
+        session_id = session["sessionId"]
+        cwd = session.get("cwd", "")
+        venv = venv_for(cwd)
+        report = [
+            "herdr", "pane", "report-agent", pane_id,
+            "--source", "herdr:claude",
+            "--agent", "claude",
+            "--state", "unknown",
+            "--seq", str(time.time_ns()),
+            "--agent-session-id", session_id,
+            "--", *resume_argv(session_id, venv),
+        ]
+        if not dry_run:
+            result = subprocess.run(report, capture_output=True, text=True)
+            if result.returncode != 0:
+                print(f"warning: {pane_id}: report failed: {result.stderr.strip()}", file=sys.stderr)
+                continue
+
+        activate_step = f"source {shlex.quote(venv + '/bin/activate')} && " if venv else ""
+        manual_command = f"cd {shlex.quote(cwd)} && {activate_step}claude --resume {session_id}"
+        line = f"{pane_id}\t{session.get('name', '')}\t{manual_command}"
+        lines.append(line)
+        print(line)
+
+    if dry_run:
+        print(f"(dry-run: nothing reported, {len(lines)} claude panes found)")
+        return
+    BACKUP_FILE.write_text("\n".join(lines) + "\n")
+    print(f"saved {len(lines)} claude sessions; backup at {BACKUP_FILE}")
+
+
+if __name__ == "__main__":
+    main()

@@ -12,3 +12,6 @@ rows = [
   ["state_icon", "machine", "workspace"],
   ["agent"],
 ]
+
+[session]
+resume_agents_on_restore = true
