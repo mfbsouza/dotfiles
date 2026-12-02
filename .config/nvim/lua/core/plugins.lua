@@ -2,7 +2,7 @@ vim.pack.add({
   { src = 'https://github.com/ibhagwan/fzf-lua' },
   {
     src = 'https://github.com/saghen/blink.cmp',
-    version = 'v1'
+    version = vim.version.range('1')
   },
   { src = 'https://github.com/neovim/nvim-lspconfig' },
   {
