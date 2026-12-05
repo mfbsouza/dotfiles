@@ -32,6 +32,7 @@ bindkey "^[[B" history-search-forward
 alias ls='ls --color=auto'
 
 # extra paths and alias
+typeset -U path PATH
 export PATH=$HOME/go/bin:$PATH
 export NPM_CONFIG_PREFIX=~/.npm
 export PATH=$HOME/.npm/bin:$PATH
