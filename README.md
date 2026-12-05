@@ -8,14 +8,12 @@ A place to keep my configuration files and scripts
 
 ### Q: Operating System?
 
-- Debian for personal computers and servers
+- Bazzite for personal computers
 - MacOS because of work
 
-### Q: Why Debian?
+### Q: Why Bazzite?
 
-Just works. Stable. Easy to hack when wanting to.
-I don't care if packages are old, I rather have them pretty stable.
-Backports, brew and flatpak can do just fine for getting the software i use every day.
+My best OOTB Linux exp. up-to-date drivers, immutable, brew and flatpaks. Just works
 
 ### Q: Text Editor/IDE?
 
